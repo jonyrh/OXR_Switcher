@@ -1,4 +1,4 @@
-program OXR_Switcher;
+﻿program OXR_Switcher;
 
 {$mode objfpc}{$H+}
 
@@ -7,9 +7,10 @@ uses
 
 {$R *.res}
 
-procedure HookParentConsole;
+function HookParentConsole: Boolean;
 begin
- if AttachConsole(ATTACH_PARENT_PROCESS) then
+ Result:= AttachConsole(ATTACH_PARENT_PROCESS);
+ if Result then
   begin
    AssignFile(Output, 'CONOUT$');
    Rewrite(Output);
@@ -18,12 +19,13 @@ begin
    Rewrite(ErrOutput);
 
    InOutRes := 0;
- end;
+  end;
 end;
 
 var
   i, n: Integer;
   aDebug: Boolean;
+  aHooked: Boolean;
 
 begin
  RequireDerivedFormResource:=True;
@@ -54,9 +56,19 @@ begin
     (n<=Length(OXR_List)) and
     (not aDemo) then
   begin
-   HookParentConsole;
-   SetActiveOpenXR(n-1);
-   Halt(0);
+   aHooked:= HookParentConsole;
+   ShowCliErrors(aHooked);
+   try
+    SetActiveOpenXR(n-1);
+    if aHooked then writeln('Active runtime set to: ', OXR_List[n-1].oi_name);
+    Halt(0);
+   except
+    on E: Exception do
+     begin
+      if aHooked then writeln(ErrText('Ошибка: ', 'Error: '), E.Message);
+      Halt(1);
+     end;
+   end;
   end
    else
     begin

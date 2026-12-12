@@ -1,4 +1,4 @@
-unit Unit1;
+﻿unit Unit1;
 
 {$mode objfpc}{$H+}
 
@@ -6,8 +6,8 @@ interface
 
 uses
   Classes, SysUtils, Forms, Controls, Graphics, Dialogs, ComboEx, StdCtrls, LazUTF8, lclintf, Registry, Windows,
-  fpJSON, JSONParser, JSONScanner, StrUtils, IniFiles,
-  uDarkStyleParams, uWin32WidgetSetDark, uDarkStyleSchemes, uMetaDarkStyle;
+  fpJSON, StrUtils, IniFiles,
+  uDarkStyle, uDarkStyleParams, uWin32WidgetSetDark, uDarkStyleSchemes, uMetaDarkStyle;
 
 type
 
@@ -39,66 +39,153 @@ type
   end;
 
 const
-  app_version = 'OXR_Switcher v.2026.05.21.21';
+  app_version = 'OXR_Switcher v.2026.12.12.12';
   app_copy    = '(c) Jony Rh, 2026';
   app_url     = 'http://www.jonyrh.ru';
 
-  icon_oculus = 0;
-  icon_steam  = 1;
-  icon_vd     = 2;
-  icon_wmr    = 3;
-  icon_vive   = 4;
-  icon_varjo  = 5;
-  icon_meta   = 6;
-  icon_pimax  = 7;
-  icon_monado = 8;
-  icon_none   = 9;
+  icon_oculus    = 0;
+  icon_steam     = 1;
+  icon_vd        = 2;
+  icon_wmr       = 3;
+  icon_vive      = 4;
+  icon_varjo     = 5;
+  icon_meta      = 6;
+  icon_pimax     = 7;
+  icon_monado    = 8;
+  icon_unknown   = 9;
+  icon_not_found = 10;
 
-  SC_MyMenuItem = WM_USER + 1;
+  SC_MyMenuVersion = WM_USER + 1;
+  SC_MyMenuCopy    = WM_USER + 2;
+  SC_MyMenuURL     = WM_USER + 3;
 
 var
   Form1: TForm1;
-
-  mode: DWORD = 0;
-  hOut: HANDLE;
 
   OXR_List: TAvailableRuntimes;
 
   aDemo: Boolean;
 
+  PendingErrors: String;
+
 procedure AddParseRuntimeFromJSON(const aRuntimeJsonFile, aActiveRuntime: String; a64bit: Boolean);
+function  ErrText(const aRu, aEn: String): String;
 procedure GetDemoRuntimes;
 procedure GetRuntimes;
 procedure SaveDebugToIniFile;
 procedure SetActiveOpenXR(const idXR: Integer);
 procedure SortArrayRuntimesAndSetBits;
+procedure ShowCliErrors(aHooked: Boolean);
+
 
 implementation
 
 {$R *.lfm}
 
+function IsRussianUI: Boolean;
+var
+ i: Integer;
+ s: String;
+begin
+ Result:= PRIMARYLANGID(GetSystemDefaultLangID) = LANG_RUSSIAN;
+ for i:=1 to ParamCount do
+  begin
+   s:= UTF8LowerCase(ParamStr(i));
+   if s='en' then Result:= False;
+   if s='ru' then Result:= True;
+  end;
+end;
+
+function ErrText(const aRu, aEn: String): String;
+begin
+  if IsRussianUI then
+    Result:= aRu
+  else
+    Result:= aEn;
+end;
+
+procedure ReportError(const aWhere, aMessage: String);
+begin
+  if PendingErrors<>'' then PendingErrors:= PendingErrors + sLineBreak;
+  PendingErrors:= PendingErrors + aWhere+': '+aMessage;
+end;
+
+procedure ShowPendingErrors;
+begin
+  if PendingErrors<>'' then
+   begin
+    MessageDlg(ErrText('OXR_Switcher обнаружил ошибки:', 'OXR_Switcher encountered errors:')+sLineBreak+sLineBreak+PendingErrors,
+               mtError, [mbOK], 0);
+    PendingErrors:= '';
+   end;
+end;
+
+procedure ShowCliErrors(aHooked: Boolean);
+begin
+  if PendingErrors='' then Exit;
+  if aHooked then
+   begin
+    writeln(ErrText('Ошибки сканирования:', 'Scan errors:'));
+    writeln(PendingErrors);
+   end
+  else
+   begin
+    Application.Initialize;
+    MessageDlg(ErrText('OXR_Switcher обнаружил ошибки:', 'OXR_Switcher encountered errors:')+sLineBreak+sLineBreak+PendingErrors,
+               mtError, [mbOK], 0);
+   end;
+  PendingErrors:= '';
+end;
+
 procedure TForm1.WMSysCommand(var Msg: TWMSysCommand);
 begin
-  if Msg.CmdType = SC_MyMenuItem then OpenURL(app_url)
+  if Msg.CmdType = SC_MyMenuURL then OpenURL(app_url)
   else
     inherited;
 end;
 
 procedure SetDarkStyle;
+var
+ i: Integer;
+ aForceDark, aForceLight: Boolean;
 begin
+ aForceDark:= False;
+ aForceLight:= False;
+ for i:=1 to ParamCount do
+  begin
+   if UTF8LowerCase(ParamStr(i))='dark' then aForceDark:= True;
+   if (UTF8LowerCase(ParamStr(i))='light') or (UTF8LowerCase(ParamStr(i))='white') then
+    aForceLight:= True;
+  end;
  try
-  if not IsDarkModeEnabled then
+  if aForceDark then
    begin
-   uDarkStyleParams.PreferredAppMode:=pamAllowDark;
-   uMetaDarkStyle.ApplyMetaDarkStyle(DefaultDark);
-   end;
+    uDarkStyleParams.PreferredAppMode:= pamForceDark;
+    uDarkStyle.InitDarkMode;
+    uDarkStyleParams.IsDarkModeEnabled:= True;
+    uWin32WidgetSetDark.Initialize(DefaultDark);
+    uWin32WidgetSetDark.ApplyDarkStyle;
+   end
+  else
+   if aForceLight then
+    begin
+     uDarkStyleParams.PreferredAppMode:= pamForceLight;
+     uDarkStyleParams.IsDarkModeEnabled:= False;
+    end
+   else
+    if not IsDarkModeEnabled then
+     begin
+      uDarkStyleParams.PreferredAppMode:=pamAllowDark;
+      uMetaDarkStyle.ApplyMetaDarkStyle(DefaultDark);
+     end;
   except
+   on E: Exception do ReportError(ErrText('Инициализация тёмной темы', 'Dark style init'), E.Message);
   end;
 end;
 
 procedure GetDemoRuntimes;
 begin
- SetLength(OXR_List, 10);
+ SetLength(OXR_List, 11);
 
  OXR_List[0].oi_name:='Oculus OpenXR (x32/x64)';
  OXR_List[0].oi_icon:= icon_oculus;
@@ -119,8 +206,10 @@ begin
  OXR_List[7].oi_icon:= icon_pimax;
  OXR_List[8].oi_name:='Monado XR Runtime (x64)';
  OXR_List[8].oi_icon:= icon_monado;
- OXR_List[9].oi_name:='Unknown OpenXR (x32)';
- OXR_List[9].oi_icon:= icon_none;
+ OXR_List[9].oi_name:= ErrText('Неизвестный OpenXR (x32)', 'Unknown OpenXR (x32)');
+ OXR_List[9].oi_icon:= icon_unknown;
+ OXR_List[10].oi_name:= ErrText('OpenXR рантайм не найден', 'OpenXR runtime not found');
+ OXR_List[10].oi_icon:= icon_not_found;
 
  SortArrayRuntimesAndSetBits;
 end;
@@ -128,27 +217,48 @@ end;
 procedure SetActiveOpenXR(const idXR: Integer);
 var
  Registry: TRegistry;
+ aKey: String;
 begin
  if aDemo then Exit;
+ if (idXR<0) or (idXR>=Length(OXR_List)) then Exit;
 
- // x64
  Registry:= TRegistry.Create;
   try
    Registry.RootKey:= HKEY_LOCAL_MACHINE;
-   if Registry.OpenKey('Software\Khronos\OpenXR\1', False) then
-    Registry.WriteExpandString('ActiveRuntime', OXR_List[idXR].oi_json64);
-   Registry.CloseKey;
-  finally
-   Registry.Free;
-  end;
 
- // x32
- Registry:= TRegistry.Create; //(KEY_WRITE or KEY_WOW64_32KEY);
-  try
-   Registry.RootKey:= HKEY_LOCAL_MACHINE;
-   if Registry.OpenKey('Software\WOW6432Node\Khronos\OpenXR\1', False) then
-    Registry.WriteExpandString('ActiveRuntime', OXR_List[idXR].oi_json32);
-   Registry.CloseKey;
+   // x64
+   aKey:= 'Software\Khronos\OpenXR\1';
+   if Registry.OpenKey(aKey, False) then
+    begin
+     Registry.WriteExpandString('ActiveRuntime', OXR_List[idXR].oi_json64);
+     Registry.CloseKey;
+    end
+   else
+    if Registry.OpenKeyReadOnly(aKey) then
+     begin
+      Registry.CloseKey;
+      raise ERegistryException.Create(
+        ErrText('Отказано в доступе к ключу ', 'Access denied to key ') + aKey +
+        ErrText(': для смены ActiveRuntime нужны права администратора.',
+                 ': administrator rights are required to change ActiveRuntime.'));
+     end;
+
+   // x32
+   aKey:= 'Software\WOW6432Node\Khronos\OpenXR\1';
+   if Registry.OpenKey(aKey, False) then
+    begin
+     Registry.WriteExpandString('ActiveRuntime', OXR_List[idXR].oi_json32);
+     Registry.CloseKey;
+    end
+   else
+    if Registry.OpenKeyReadOnly(aKey) then
+     begin
+      Registry.CloseKey;
+      raise ERegistryException.Create(
+        ErrText('Отказано в доступе к ключу ', 'Access denied to key ') + aKey +
+        ErrText(': для смены ActiveRuntime нужны права администратора.',
+                 ': administrator rights are required to change ActiveRuntime.'));
+     end;
   finally
    Registry.Free;
   end;
@@ -156,49 +266,35 @@ end;
 
 procedure SortArrayRuntimesAndSetBits;
 var
-  tmp_List: TAvailableRuntimes;
-  aSL: TStringList;
+  tmp: TOXR_Item;
   i, j: Integer;
 begin
   if Length(OXR_List)=0 then Exit;
 
-  tmp_List:= nil;
-  SetLength(tmp_List, 0);
-
-  aSL:= TStringList.Create;
-  aSL.Sorted:= True;
-  aSL.Duplicates:= dupIgnore;
-
-  for i:=0 to Length(OXR_List)-1 do
-   aSL.Add(OXR_List[i].oi_name);
-
-  for i:=0 to aSL.Count-1 do
-   begin
-    for j:=0 to Length(OXR_List)-1 do
-     begin
-      if aSL[i]=OXR_List[j].oi_name then
-       begin
-        SetLength(tmp_List, Length(tmp_List)+1);
-        tmp_List[Length(tmp_List)-1]:= OXR_List[j];
-       end;
-     end;
-   end;
-
-  aSL.Free;
-
   if not aDemo then
    begin
-    for i:=0 to Length(tmp_List)-1 do
+    for i:=1 to High(OXR_List) do
      begin
-           if (tmp_List[i].oi_json32.IsEmpty) and (not tmp_List[i].oi_json64.IsEmpty) then tmp_List[i].oi_name:= tmp_List[i].oi_name +     ' (x64)'
-      else if (not tmp_List[i].oi_json32.IsEmpty) and (tmp_List[i].oi_json64.IsEmpty) then tmp_List[i].oi_name:= tmp_List[i].oi_name +     ' (x32)'
-      else if (not tmp_List[i].oi_json32.IsEmpty) and (not tmp_List[i].oi_json64.IsEmpty) then tmp_List[i].oi_name:= tmp_List[i].oi_name + ' (x32/x64)';
+      tmp:= OXR_List[i];
+      j:= i-1;
+      while (j>=0) and (CompareText(OXR_List[j].oi_name, tmp.oi_name) > 0) do
+       begin
+        OXR_List[j+1]:= OXR_List[j];
+        Dec(j);
+       end;
+      OXR_List[j+1]:= tmp;
+     end;
+
+    for i:=0 to Length(OXR_List)-1 do
+     begin
+           if OXR_List[i].oi_json32.IsEmpty and (not OXR_List[i].oi_json64.IsEmpty) then
+            OXR_List[i].oi_name:= OXR_List[i].oi_name + ' (x64)'
+      else if (not OXR_List[i].oi_json32.IsEmpty) and OXR_List[i].oi_json64.IsEmpty then
+            OXR_List[i].oi_name:= OXR_List[i].oi_name + ' (x32)'
+      else if (not OXR_List[i].oi_json32.IsEmpty) and (not OXR_List[i].oi_json64.IsEmpty) then
+            OXR_List[i].oi_name:= OXR_List[i].oi_name + ' (x32/x64)';
      end;
    end;
-
-  SetLength(OXR_List, 0);
-  OXR_List:= Copy(tmp_List);
-  SetLength(tmp_List, 0);
 
   for i:=0 to Length(OXR_List)-1 do
     OXR_List[i].oi_name:= (i+1).ToString + ' - ' + OXR_List[i].oi_name;
@@ -207,7 +303,8 @@ end;
 procedure AddParseRuntimeFromJSON(const aRuntimeJsonFile, aActiveRuntime: String; a64bit: Boolean);
 var
   aSL: TStringList;
-  jsonData: TJSONData;
+  jsonData,
+  aNode: TJSONData;
   aName,
   aDll: String;
   i: Integer;
@@ -218,19 +315,25 @@ begin
 
  aName:='';
  aDll:='';
+ jsonData:= nil;
 
  aSL:= TStringList.Create;
 
   try
    try
-    aSL.LoadFromFile(aRuntimeJsonFile);
+    aSL.LoadFromFile(aRuntimeJsonFile, TEncoding.UTF8);
     jsonData:= GetJSON(aSL.Text, True);
-    aName:= Trim(jsonData.FindPath('runtime.name').AsString);
-    aDll:=  Trim(jsonData.FindPath('runtime.library_path').AsString);
+    aNode:= jsonData.FindPath('runtime.name');
+    if aNode<>nil then aName:= Trim(aNode.AsString);
+    aNode:= jsonData.FindPath('runtime.library_path');
+    if aNode<>nil then aDll:= Trim(aNode.AsString);
    except
-    aName:='';
-    aDll:='';
-    aSL.Clear;
+    on E: Exception do
+     begin
+      aName:='';
+      aDll:='';
+      ReportError(ErrText('Разбор JSON: ', 'JSON parse: ')+aRuntimeJsonFile, E.Message);
+     end;
    end;
   finally
    if jsonData<>nil then jsonData.Free;
@@ -280,7 +383,7 @@ begin
       if a64bit then OXR_List[Length(OXR_List)-1].oi_dll64:= aDll
                 else OXR_List[Length(OXR_List)-1].oi_dll32:= aDll;
 
-      if aActiveRuntime= aRuntimeJsonFile then OXR_List[Length(OXR_List)-1].oi_active:= True;
+      if CompareText(aActiveRuntime, aRuntimeJsonFile)=0 then OXR_List[Length(OXR_List)-1].oi_active:= True;
 
       aName:= UTF8LowerCase(aName);
 
@@ -295,7 +398,7 @@ begin
       else if ContainsText( aName, 'varjo'  )  then OXR_List[Length(OXR_List)-1].oi_icon:= icon_varjo
       else if ContainsText( aName, 'pimax'  )  then OXR_List[Length(OXR_List)-1].oi_icon:= icon_pimax
       else if ContainsText( aName, 'monado' )  then OXR_List[Length(OXR_List)-1].oi_icon:= icon_monado
-      else OXR_List[Length(OXR_List)-1].oi_icon:= icon_none;
+      else OXR_List[Length(OXR_List)-1].oi_icon:= icon_unknown;
      end
       else
        begin
@@ -324,11 +427,12 @@ begin
  try
   if FileExists(fn) then SysUtils.DeleteFile(fn);
  except
+  on E: Exception do ReportError(ErrText('Удаление старого ini-файла', 'Delete old ini'), E.Message);
  end;
 
  try
+  ini:= TIniFile.Create(fn);
   try
-   ini:= TIniFile.Create(fn);
    for i:=0 to Length(OXR_List)-1 do
     begin
      ini.WriteInteger(OXR_List[i].oi_name, 'active', OXR_List[i].oi_active.ToInteger);
@@ -338,10 +442,11 @@ begin
      ini.WriteString( OXR_List[i].oi_name, 'json32', OXR_List[i].oi_json32);
      ini.WriteString( OXR_List[i].oi_name, 'json64', OXR_List[i].oi_json64);
     end;
-  except
+  finally
+   ini.Free;
   end;
- finally
-  ini.Free;
+ except
+  on E: Exception do ReportError(ErrText('Debug ini-файл', 'Debug ini file'), E.Message);
  end;
 end;
 
@@ -369,6 +474,7 @@ begin
      if Registry.OpenKeyReadOnly('Software\Khronos\OpenXR\1\AvailableRuntimes') then Registry.GetValueNames(aSL);
      Registry.CloseKey;
     except
+     on E: Exception do ReportError(ErrText('Реестр x64', 'Registry x64'), E.Message);
     end;
 
    if aActiveRuntime<>'none' then aSL.Add(aActiveRuntime.Trim);
@@ -396,6 +502,7 @@ begin
     if Registry.OpenKeyReadOnly('Software\WOW6432Node\Khronos\OpenXR\1\AvailableRuntimes') then Registry.GetValueNames(aSL);
     Registry.CloseKey;
    except
+    on E: Exception do ReportError(ErrText('Реестр x32', 'Registry x32'), E.Message);
    end;
 
    if aActiveRuntime<>'none' then aSL.Add(aActiveRuntime.Trim);
@@ -417,32 +524,49 @@ end;
 procedure TForm1.FormCreate(Sender: TObject);
 var
  i: Integer;
+ hSysMenu: HMENU;
 begin
- AppendMenu(GetSystemMenu(Handle, FALSE), MF_SEPARATOR, 0, '');
- AppendMenu(GetSystemMenu(Handle, FALSE), MF_STRING, SC_MyMenuItem, app_version);
- AppendMenu(GetSystemMenu(Handle, FALSE), MF_STRING, SC_MyMenuItem, app_copy);
- AppendMenu(GetSystemMenu(Handle, FALSE), MF_STRING, SC_MyMenuItem, app_url);
+ hSysMenu:= GetSystemMenu(Handle, FALSE);
+ AppendMenu(hSysMenu, MF_SEPARATOR, 0, '');
+ AppendMenu(hSysMenu, MF_STRING, SC_MyMenuVersion, app_version);
+ AppendMenu(hSysMenu, MF_STRING, SC_MyMenuCopy,    app_copy);
+ AppendMenu(hSysMenu, MF_STRING, SC_MyMenuURL,     app_url);
 
  ComboBoxEx1.ItemsEx.Clear;
 
  if aDemo then
   begin
-   Application.Title:= Application.Title + ' - DEMO';
-   Form1.Caption:= Application.Title;
+   Application.Title:= Application.Title + ErrText(' - ДЕМО', ' - DEMO');
+   Self.Caption:= Application.Title;
   end;
-
- ComboBoxEx1.DropDownCount:= Length(OXR_List);
 
   for i:=0 to Length(OXR_List)-1 do
    begin
     ComboBoxEx1.ItemsEx.AddItem(OXR_List[i].oi_name, OXR_List[i].oi_icon);
     if OXR_List[i].oi_active then ComboBoxEx1.ItemIndex:=i;
    end;
+
+ if Length(OXR_List)=0 then
+  ComboBoxEx1.ItemsEx.AddItem(ErrText('OpenXR рантайм не найден', 'OpenXR runtime not found'), icon_not_found);
+
+ i:= Length(OXR_List);
+ if i=0 then i:= 1;
+ ComboBoxEx1.DropDownCount:= i;
+
+ ShowPendingErrors;
 end;
 
 procedure TForm1.ComboBoxEx1Change(Sender: TObject);
 begin
- SetActiveOpenXR(ComboBoxEx1.ItemIndex);
+ if Length(OXR_List)=0 then Exit;
+
+ try
+  SetActiveOpenXR(ComboBoxEx1.ItemIndex);
+ except
+  on E: Exception do
+   MessageDlg(ErrText('Не удалось установить активный OpenXR Runtime:', 'Failed to set the active runtime:')+sLineBreak+E.Message,
+              mtError, [mbOK], 0);
+ end;
 end;
 
 initialization

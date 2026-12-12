@@ -149,7 +149,7 @@ modules/
 .LSOverride
 
 # Icon must end with two \r
-Icon
+Icon
 
 # Thumbnails
 ._*
@@ -169,4 +169,9 @@ Icon
 Network Trash Folder
 Temporary Items
 .apdisk
+
+# ---> Project local (отчёты агента, служебные файлы Qwen Code и артефакты сборки)
+ai_reports/
+.qwen/
+bin/
 
